@@ -26,6 +26,8 @@ Object.assign(D.ITEMS, {
   quest_pachtbuch: { id: "quest_pachtbuch", img: "ui/schriftrolle.jpg", name: "Pachtbuch", type: "quest",
     text: "Das Pachtbuch vom Nagel am Kamin. Rußflecken auf dem Einband. Jede Zahlung steht drin, mit Datum." }
 });
+// Bestandszeile „Eine Henne fehlt …“ entfällt (Nico 08.12.): kein Vorzeichen, keine fehlende Henne
+D.NPCs.lene.slotTalk.vormittag = "Die Hühner legen, wo sie wollen. Ich such jeden Tag und finde nie dieselben Nester.";
 // ---- Holzpuppe: Kampffenster, schlägt nie zurück ----
 D.MONSTER.holzpuppe = { id: "holzpuppe", name: "Holzpuppe", hp: 24, atk: 0, def: 0, speed: 9999, crit: 0, gold: [0, 0], loot: [], minutes: 20, kniff: "keiner", kniffText: "Schlägt nie zurück",
   art: "locations/lotfild_scheune_innen.jpg", text: "Ein Sack voll Stroh auf einem Pfahl, mit Kohle ein Gesicht drauf. Es grinst." };  // Bildlücke: Holzpuppe
@@ -79,21 +81,18 @@ Object.assign(D.BITTEN, {
 function haS() {
   if (!state.hofab || typeof state.hofab !== "object" || Array.isArray(state.hofab)) state.hofab = {};
   const h = state.hofab;
-  if (!h.hinweise || typeof h.hinweise !== "object") h.hinweise = {};
   if (!h.steine) h.steine = { runde: 1, liegt: [true, true, true, true, true, true], ausgekippt: 0, gross: false };
-  if (!h.eier) h.eier = { offen: [true, true, true, true, true, true], henne: "", schlafplatz: false };
+  if (!h.eier) h.eier = { offen: [true, true, true, true, true, true] };
   if (!h.puppe) h.puppe = { tag: 0, punkte: 0, mal: 0 };
   return h;
 }
 function haHilfeAktiv() { return bitteAktiv("hof_hilfe") || ((bittenState().hof_hilfe || {}).status === "abgeschlossen"); }
 function haErledigt() { return HA_FUENF.filter((id) => (bittenState()[id] || {}).status === "abgeschlossen").length; }
-function haHinweise() { return Object.keys(haS().hinweise).filter((k) => haS().hinweise[k]).length; }
 function haNacht() { return state.phase === "nacht"; }
 function haAufHof() { const l = D.LOCATIONS[state.location]; return !!l && HA_HOFORTE.includes(l.region); }
 function haWoche() { return !!(state && bittenState().hof_hilfe && !haS().nachtFertig); }  // Hofwoche: ab „Hilfe auf dem Hof“ bis zur Nacht
 function haNachtBereit() { const h = haS(); return !!(h.vaterMorgen && !h.nachtFertig); }
 function haWerktagNachmittag() { const w = weekday(state.day).id; return state.phase === "nachmittag" && !["mittwend", "aschtag", "sonnrast"].includes(w); }
-function haHinweis(k) { const h = haS(); if (!h.hinweise[k]) { h.hinweise[k] = true; log("Du merkst dir etwas."); } }
 
 // ---- Gesprächs-Engine (Präfix hofd:) ----
 const HA_DLG = {};
@@ -101,6 +100,8 @@ const HA_OPT = [];  // { npc, label, wenn, ziel }
 CHOOSE_HOOKS.hofd = (go) => {
   const id = go.slice(5), f = HA_DLG[id]; if (!f || !state) return "";
   const r = f() || {};
+  if (r.face) lastTalk = r.face;
+  if (/^(n_|z_)/.test(id) && id !== "n_ende" && state.hofab && state.hofab.nachtLaeuft) state.hofab.node = id;
   const w = (r.wahl || []).filter(Boolean).map(([label, ziel]) => ({ label, go: ziel === "leave" || ziel === "clear" ? ziel : "hofd:" + ziel }));
   if (state.dialogue) naechsteWahl = w.length ? w : [{ label: "Weiter", go: "leave" }];
   persist();
@@ -288,7 +289,7 @@ HA_DLG.ah_03b = () => { haFertig("hof_herdholz"); return { text: "Mach das. Und 
 HA_DLG.ah_03c = () => { haFertig("hof_herdholz"); return { text: "*Sie legt nach und hustet.* Sag das dem Brot." }; };
 
 // =====================================================================
-// Lene · Eier suchen (die fehlende Henne bleibt Warnzeichen: daneben ein fremder Schlafplatz)
+// Lene · Eier suchen
 // =====================================================================
 const HA_NESTER = [
   { name: "Heuballen", x: 18, y: 72, ei: true, text: "*Zwischen zwei Heuballen, in einer Mulde: ein Ei, noch warm.*" },
@@ -296,7 +297,7 @@ const HA_NESTER = [
   { name: "Heuboden", x: 52, y: 26, ei: true, text: "*Oben auf dem Heuboden, ganz vorn an der Kante: zwei Eier. Eins hat einen Sprung.*" },
   { name: "Okes Kuhle", x: 76, y: 74, ei: true, text: "*In der Kuhle, in der Oke schläft, liegt ein Ei. Die Henne hat es sich warm gemacht, wo es warm ist.*" },
   { name: "Box", x: 89, y: 60, ei: false, text: "*In der leeren Box nur altes Stroh und eine Feder. Kein Ei.*" },
-  { name: "Hintere Ecke", x: 64, y: 58, henne: true }
+  { name: "Hintere Ecke", x: 64, y: 58, ei: true, text: "*Hinter dem alten Wagenrad liegen zwei Eier im Stroh, eins davon schon kalt.*" }
 ];
 haOpt("lene", "Brauchst du Hilfe?", () => haHilfeAktiv() && !bittenState().hof_eier && !haS().nachtFertig, "le_01");
 HA_DLG.le_01 = () => {
@@ -312,35 +313,19 @@ HA_DLG.le_c = () => ({ text: "Und nicht drauftreten. Ein zertretenes Ei riecht m
 function haNestKlick(i) {
   const h = haS(), e = h.eier, n = HA_NESTER[i];
   if (!bitteAktiv("hof_eier") || bitteSchritt("hof_eier") !== 0 || !e.offen[i]) return;
-  if (n.henne) { haSzene("Hintere Ecke", "le_henne"); return; }
   e.offen[i] = false; advanceMin(5); log(n.ei ? "Ei in den Korb." : "Hier ist nichts.");
   bitteZaehlen("hof_eier", 0, 1);
   haSzene(n.name, "le_nest:" + i);
 }
 // Nest-Texte (dynamisch je Index)
 HA_NESTER.forEach((n, i) => { HA_DLG["le_nest:" + i] = () => ({ text: n.text || "" }); });
-HA_DLG.le_henne = () => ({ text: haT("*In der hinteren Ecke, hinter dem alten Wagenrad, sitzt die graue Henne auf einem Gelege. Sie plustert sich auf und faucht wie eine Katze.*",
-  "*Daneben ist das Heu flachgedrückt, lang wie ein Mensch. Eine Brotrinde liegt da und ein abgeschnittener Riemen aus schwarzem Leder. Hier hat einer geschlafen. Nicht Oke, der schläft vorn.*"),
-  wahl: [["Die Henne in Ruhe lassen.", "le_henne_a"], ["Unter die Henne greifen.", "le_henne_b"]] });
-HA_DLG.le_henne_a = () => { const e = haS().eier; e.offen[5] = false; e.henne = "gelassen"; e.schlafplatz = true; advanceMin(5); bitteZaehlen("hof_eier", 0, 1);
-  return { text: "*Du lässt sie sitzen. Sie behält dich im Auge, bis du weg bist. Der Riemen geht dir nicht aus dem Kopf.*" }; };
-HA_DLG.le_henne_b = () => { const e = haS().eier; e.offen[5] = false; e.henne = "gegriffen"; e.schlafplatz = true; advanceMin(5); bitteZaehlen("hof_eier", 0, 1);
-  state.hero.hp = Math.max(1, state.hero.hp - 1);
-  return { text: "*Du greifst unter sie. Sie hackt dir in den Handrücken, zweimal, und es blutet. Drei Eier, warm. Du legst sie in den Korb. Der Riemen liegt immer noch da.*" }; };
 haOpt("lene", "Hier sind die Eier.", () => bitteAktiv("hof_eier") && bitteSchritt("hof_eier") >= 1, "le_04");
-HA_DLG.le_04 = () => {
-  const e = haS().eier;
-  return { text: haT("*Lene zählt die Eier, zweimal.*", e.henne === "gegriffen" ? "Mehr als sonst. Und du blutest. Du hast unter die Graue gegriffen, oder?" : "Ganz gut. Für den Anfang.", "Und die Henne?"),
-    wahl: [["Sie brütet in der hinteren Ecke.", "le_04a"], ["Erst das Gerücht, dann die Henne.", "le_04b"], e.schlafplatz ? ["Da hat einer im Heu geschlafen.", "le_04c"] : null] };
-};
-function haEierFertig() { haFertig("hof_eier"); nimmItem("eierkorb"); haS().henneGefunden = true; }
-HA_DLG.le_04a = () => { haEierFertig(); return { text: "Sie brütet? Die Graue? *Lene lacht.* Dann war's kein Fuchs und keiner von der Straße. Dann lass ich sie. In drei Wochen haben wir Küken." }; };
+HA_DLG.le_04 = () => ({ text: haT("*Lene zählt die Eier, zweimal.*", "Ganz gut. Für den Anfang."),
+  wahl: [["Alle Nester abgesucht.", "le_04a"], ["Erst das Gerücht, dann die Eier.", "le_04b"]] });
+function haEierFertig() { haFertig("hof_eier"); nimmItem("eierkorb"); }
+HA_DLG.le_04a = () => { haEierFertig(); return { text: "Sechs Stellen und du findest sie alle. *Lene grinst.* Das spart mir die Leiter. Den Rest erzähl ich dir ein andermal." }; };
 HA_DLG.le_04b = () => { haEierFertig(); bumpBond("lene", 1, { source: "bitte" });
-  return { text: haT("*Lene beugt sich vor.* Na gut. Das Gerücht: Der Verwalter war gestern in der Schenke in Unterorten. Er hat mit Männern getrunken, die keiner kennt. Er hat bezahlt.",
-    "Jetzt du. *Du erzählst von der Henne.* Brütet? Dann lass ich sie.") }; };
-HA_DLG.le_04c = () => { haEierFertig(); haHinweis("henne");
-  return { text: haT("*Lene hört auf zu zählen.*", "Im Heu? Hinten? *Sie sieht zur Scheune.* Oke schläft vorn. Und ein Riemen aus schwarzem Leder? So was trägt hier keiner.",
-    "*Sie stellt den Korb ab.* Dann war's doch einer von der Straße. Sag's deinem Vater. Mir glaubt er so was nicht.") }; };
+  return { text: haT("*Lene beugt sich vor.* Na gut. Das Gerücht: In Maeras Schenke in Unterorten sitzt ein Gast, der den Wein nur riecht und nie trinkt. Keiner weiß, warum.", "Jetzt du. *Du erzählst, wo die Eier lagen.* Okes Kuhle? Natürlich. Dort schläft er auch.") }; };
 
 // =====================================================================
 // Brannoc · Das Scheunentor
@@ -379,42 +364,14 @@ talk = function (id) {
   const r = _talkHA.apply(this, arguments);
   if (!state || !state.dialogue || state.dialogue.npcId !== id) return r;
   const h = haS(); let extra = "";
+  const ah = haAhnung(id); if (ah) extra = ah;
   if (id === "brannoc" && h.brannocHolz === "offen") { h.brannocHolz = "gesagt"; extra = "*Brannoc sieht zum Holzstapel.* Hinten fehlt was. Das gerade. Deine Mutter, oder? *Er seufzt.* Für sie ist es in Ordnung."; }
   if (extra) { const l = document.getElementById("talk-line"); showLine((l ? l.textContent + "\n" : "") + textVars(extra, "eltern"), talkChoices()); }
   return r;
 };
 
 // =====================================================================
-// Warnzeichen der Hofwoche (Schuldmodul)
-// =====================================================================
-haOpt("ailsa", "Was will der Verwalter?", () => haWoche() && !haNacht() && !haS().hinweise.verwalter, "w_verwalter");
-HA_DLG.w_verwalter = () => { haHinweis("verwalter");
-  return { text: haT("*Deine Mutter knetet weiter, aber langsamer.*", "Er war dreimal da diese Woche. Er bleibt auf dem Pferd, schaut sich den Hof an und reitet wieder.",
-    "Wer nur schauen will, steigt ab und trinkt was. Wer zählt, bleibt oben.", "Dein Vater sagt, die Pacht ist bezahlt. Ich glaub ihm. Ich weiß nur nicht, ob der Verwalter ihm glaubt.") }; };
-haOpt("oke", "Erzähl mir vom Großvater.", () => haWoche() && !haNacht() && !haS().hinweise.oke, "w_oke");
-HA_DLG.w_oke = () => { haHinweis("oke");
-  return { text: haT("*Oke setzt sich auf den nächsten Stein.*", "Dein Großvater war bei der Garde, bevor er Bauer wurde. In der Stadt. Er hat nie davon geredet.",
-    "Er kam zurück und fasste den Pflug an, als hätte er Schuld daran.", "Jeden Herbst ging er allein zum Knochenfeld. Mähen, hat er gesagt. Da wächst nichts, was man mähen kann.",
-    "*Er sieht zur Straße.* Vor ein paar Tagen hat einer am Zaun nach ihm gefragt. Nach dem Namen. Ich hab gesagt, der ist tot. Er hat genickt, als wüsste er das schon.") }; };
-haOpt("anselm", "Ihr schaut oft zum Hof herüber.", () => haWoche() && !haS().hinweise.anselm, "w_anselm");
-HA_DLG.w_anselm = () => { haHinweis("anselm");
-  return { text: haT("*Bruder Anselm legt die Hand an die Glocke ohne Klöppel.*", "Ich schaue auf alles, was an der Straße liegt. Euer Hof liegt an der Straße.",
-    "*Er schweigt einen Moment.* Vorgestern kamen Reiter vorbei. Keine Wappen, gute Pferde. Sie fragten nach dem Hof des alten Gardisten.",
-    "Ich hab gesagt, hier wohnen Bauern. Sag deinem Vater, er soll die Tür nachts verriegeln. Und dass ich für euch bete. Das Erste hilft mehr.") }; };
-haOpt("hannes", "Vater, da stimmt was nicht.", () => haWoche() && !haNacht() && !haS().gewarnt && haHinweise() >= 2, "w_vater");
-HA_DLG.w_vater = () => {
-  const h = haS(), z = [];
-  if (h.hinweise.verwalter) z.push("der Verwalter, der nicht absteigt");
-  if (h.hinweise.henne) z.push("der Schlafplatz im Heu");
-  if (h.hinweise.anselm) z.push("die Reiter an der Straße");
-  if (h.hinweise.oke) z.push("der Fremde, der nach Großvater gefragt hat");
-  h.gewarnt = true;
-  return { text: haT("*Du erzählst es ihm: " + z.join(", ") + ".*", "*Dein Vater hört zu, ohne dich zu unterbrechen. Dann legt er die Hand an den Hals, wo der Schlüssel hängt.*",
-    "Die Pacht ist bezahlt. Jede Münze. Es steht im Buch.", "*Er sieht lange zur Straße.* Ich verriegel heute die Tür. Und deine Mutter schläft, bis das vorbei ist, bei Brannoc in der Werkstatt. Sag ihr nichts, ich sag's ihr.") };
-};
-
-// =====================================================================
-// HB-10 · „Morgen früh …“ (Auslöser der Nacht)
+// HB-10 · „Morgen früh …“ (Auslöser der Nacht) + leise Ahnung am letzten Abend (nur Text, ohne Flag)
 // =====================================================================
 haOpt("hannes", "Ich hab allen geholfen.", () => !haS().vaterMorgen && ((bittenState().hof_hilfe || {}).status === "abgeschlossen" || (bitteAktiv("hof_hilfe") && bitteSchritt("hof_hilfe") >= 1)), "hb10");
 haOpt("hannes", "Ich hab fast allen geholfen.", () => !haS().vaterMorgen && bitteAktiv("hof_hilfe") && bitteSchritt("hof_hilfe") === 0 && haErledigt() >= 4, "hb10");
@@ -428,12 +385,19 @@ HA_DLG.hb10 = () => {
     wahl: [["Worüber dann?", "hb10_a"], ["Ich komme.", "hb10_b"]] };
 };
 HA_DLG.hb10_a = () => { haS().vaterMorgen = true; return { text: "Über deinen Großvater. Und darüber, was in der Kiste liegt. *Er legt die Hand auf den Schlüssel am Hals.* Morgen." }; };
-HA_DLG.hb10_b = () => { haS().vaterMorgen = true; return { text: "*Er nickt.* Gut. Und schlaf heute in deinem Zimmer, nicht in der Scheune." }; };
+HA_DLG.hb10_b = () => { haS().vaterMorgen = true; return { text: "*Er nickt.* Gut. Und schlaf heute in deinem Zimmer, nicht in der Scheune. *Draußen ist es ungewöhnlich still.*" }; };
+// Ahnung: nur ein, zwei Zeilen am letzten Abend, keine Mechanik
+function haAhnung(id) {
+  const h = state && state.hofab; if (!h || !h.vaterMorgen || h.nachtFertig || state.phase !== "abend") return "";
+  if (id === "ailsa") return "*Unter der Bank liegt der Hund und hebt bei jedem Geräusch den Kopf.* Er hat den ganzen Tag nicht gefressen.";
+  if (id === "lene") return "Ich schlaf heute in der Scheune. Zu Hause ist es mir zu still.";
+  return "";
+}
 
 // =====================================================================
-// Die Nacht
+// Die Nacht (Kanon Nico 08.12.): Die Angreifer wollen alle töten, nur Hannes nicht. Kein Verhandeln.
+// Kämpfen endet in der Garnison (Zelle). Verstecken oder Fliehen in mehreren Stufen. Lene überlebt immer.
 // =====================================================================
-// Uhr: Ist die Nacht fällig und man ist auf dem Hof, hält jede Zeitspanne (Rasten, Wege) um 23:00 an.
 const _advanceMinHA = advanceMin;
 advanceMin = function (m) {
   if (state && haNachtBereit() && haAufHof()) {
@@ -444,162 +408,263 @@ advanceMin = function (m) {
   return _advanceMinHA.call(this, m);
 };
 let haNachtTimer = null;
-function haNachtStufe() { const h = haS(); return h.gewarnt ? "C" : haHinweise() >= 2 ? "B" : "A"; }
 function haNachtPruefen() {
   if (!state || haNachtTimer) return;
   const h = haS();
   if (!haNachtBereit() || state.narrator || state.inCombat || state.dialogue || state.trading || state.combatEnd) return;
-  if (h.nachtLaeuft) { haNachtTimer = setTimeout(() => { haNachtTimer = null; if (state && haNachtBereit() && !state.dialogue && !state.narrator) { state.location = "bauernhaus_elternzimmer"; haOeffne(HA_KERRICK, "n_kerrick"); } }, 30); return; }
+  if (h.nachtLaeuft) { haNachtTimer = setTimeout(() => { haNachtTimer = null; if (state && haNachtBereit() && !state.dialogue && !state.narrator) { if (!D.LOCATIONS[state.location] || !haAufHof()) state.location = "bauernhaus_meinzimmer"; haSzene("Die Nacht", h.node || "n_start"); } }, 30); return; }
   if (state.phase !== "nacht" || !haAufHof()) return;
   haNachtTimer = setTimeout(() => { haNachtTimer = null; if (state && haNachtBereit() && state.phase === "nacht" && haAufHof() && !state.dialogue && !state.narrator && !state.inCombat) haNachtStart(); }, 30);
 }
 function haNachtStart() {
   const h = haS(); if (h.nachtFertig) return;
-  h.nachtLaeuft = true; h.stufe = haNachtStufe(); h.okeTot = h.stufe === "A"; h.ailsaVerletzt = h.stufe !== "C";
+  h.nachtLaeuft = true; h.n = {}; h.node = "n_start";
+  state.location = "bauernhaus_meinzimmer";
   state.narrator = { id: "ha_nacht1", title: "Die Nacht", art: HA_NACHT_ART,
-    text: haT("Das Haus schläft. Im Kamin glimmt noch Glut.", "Dann bellen die Hunde und hören mitten im Bellen auf.", "Draußen Hufe, viele. Fackeln am Gatter.",
-      h.gewarnt ? "Die Haustür ist verriegelt. Sie halten sie drei Schläge lang aus. Beim vierten bricht das Holz." : "Jemand tritt die Haustür ein, bevor einer sie öffnen kann.",
-      "Oben schreit dein Vater etwas. Du rennst die Treppe hoch.") };
+    text: haT("Du liegst in deinem Zimmer, halb im Schlaf. Im Kamin unten glimmt noch Glut.", "Die Hunde bellen und hören mitten im Bellen auf.", "Draußen Hufe, viele. Fackellicht wandert über die Decke.") };
   persist(); render();
 }
-HA_DLG.n_kerrick = () => {
-  const h = haS();
-  return { text: haT("*Im Elternzimmer stehen fünf Männer mit Fackeln und Schwertern. Keine Wappen. Der Verwalter steht in der Tür und sieht auf seine Stiefel.*",
-    "*Zwei Söldner drücken deinen Vater auf den Boden.*", h.ailsaVerletzt ? "*Deine Mutter steht an der Wand, eine Hand vor dem Mund.*" : "*Das Bett deiner Mutter ist leer. Dein Vater hat sie fortgeschickt.*",
-    "*Ein Mann mit einer Narbe über dem Mund hält ein Papier ins Licht. Unten ein rotes Siegel.*",
-    "Hannes von Lotfild. Schuldbrief vom Zahlhaus in Aschenstadt, gestempelt und gesiegelt. Du zahlst nicht, also zahlst du anders.",
-    "*Er nickt zur Kiste.* Aufmachen.", "*Einer reißt deinem Vater den Schlüssel vom Hals. Ein anderer hebelt mit der Axt die Dielen auf.*",
-    "*Der Mann mit der Narbe dreht sich zu dir um.* Und du bleibst, wo du bist."),
-    wahl: [["Dich wehren.", "n_wehren"], ["Dich ducken.", "n_ducken"], ["Verhandeln.", "n_verhandeln"]] };
+const haSF = (titel) => ({ id: "ha_szene", name: titel, title: D.LOCATIONS[state.location].name, art: D.LOCATIONS[state.location].art, text: "" });
+const haWeiter = (z) => [["Weiter", z]];
+// Hofwoche-Wissen (Entscheidungen in der Nacht dürfen davon abhängen, wem man geholfen hat)
+const haGeholfen = (id) => (bittenState()[id] || {}).status === "abgeschlossen";
+HA_DLG.n_start = () => { const h = haS(); h.n = {};
+  return { text: haT("*Etwas kracht gegen die Haustür. Holz splittert. Unten rufen Männer, nicht laut, eher wie Leute bei der Arbeit. Hufe im Hof.*",
+    "*Im Flur Stiefel. Eine ruhige Stimme: „Alle, die ihr findet. Den Bauern lebend.“*",
+    "*Dein Vater schreit in der Kammer, kurz, dann nicht mehr. Du hast ein Bett, ein Fenster und eine Tür.*"),
+    wahl: [["Zur Kammer deiner Eltern rennen.", "n_kampf"], ["Dich verstecken.", "n_versteck"], ["Fliehen.", "n_flucht"]] }; };
+HA_DLG.n_kampf = () => { haS().n = { wie: "kampf" };
+  return { face: HA_KERRICK, text: haT("*Du reißt die Tür zur Kammer auf. Fünf Männer, Schwerter, Fackeln. Zwei knien auf deinem Vater. Deine Mutter steht an der Wand, eine Hand vor dem Mund. Der Verwalter steht in der Tür und sieht auf seine Stiefel.*",
+    "*Der Mann mit der Narbe über dem Mund dreht sich nicht einmal um.* Der gehört dazu.",
+    "*Du schlägst zu. Der Erste lässt dich kommen, fängt dein Handgelenk und dreht es, bis etwas knackt. Du liegst auf den Dielen und siehst Stiefel. Du hast keinen von ihnen berührt.*",
+    "Widerstand gegen einen gesiegelten Eintreiber. *Er sagt es ohne Eile, wie einen Eintrag.* Das bezahlt die Garnison mit einer Zelle. Bringt ihn weg. Nicht zum Bauern.",
+    "*Sie ziehen dich an den Armen hinaus. Im Hof brennt schon etwas. Hinter dir wird geschrien. Du erfährst nicht, von wem.*"),
+    wahl: haWeiter("n_ende") }; };
+HA_DLG.n_versteck = () => ({ text: "*Das Fenster ist zu hoch für ein leises Verschwinden, die Tür zu nah. Du hast zwei Orte, die du erreichst, bevor die Stiefel an der Treppe sind.*",
+  wahl: [["Unter dem Bett bleiben.", "n_haus"], ["Über den Hof in die Scheune, ins Heu.", "n_scheune"]] });
+HA_DLG.n_haus = () => { haS().n = { wie: "haus" };
+  return { text: haT("*Du rollst dich unter das Bett und ziehst die Decke bis zum Boden. Staub in der Nase. Die Stiefel kommen die Treppe herauf. Jemand tritt deine Tür auf, sieht das leere Bett und geht weiter.*",
+    "*Du hörst alles. Die Dielen im Elternzimmer, die Axt, das Splittern der Kiste. Eine ruhige Stimme: „Ein Gürtel und ein Buch. Dorian wird nicht froh sein.“ Deine Mutter spricht. Dann ein Geräusch, das du nicht benennen willst. Dann ist sie still.*",
+    "*Draußen schreit jemand im Hof, lange. Dann knistert Feuer.*", "*Du zählst deine Atemzüge, um nicht zu schreien.*"), wahl: haWeiter("n_ende") }; };
+HA_DLG.n_scheune = () => { const n = haS().n = { wie: "scheune" }, tor = haGeholfen("hof_tor"), eier = haGeholfen("hof_eier");
+  return { text: haT("*Du rennst die Hintertreppe hinunter, durch die Küche, über den Hof in den Schatten der Scheune. Keiner sieht her, noch nicht. Im Heu sitzen Oke mit der Mistgabel und Lene, weiß im Gesicht.*",
+    eier ? "*Du weißt, wo Okes Kuhle ist und dass dahinter ein Brett lose sitzt. Ihr kriecht hinein.*" : "*Ihr verkriecht euch im Heu. Einen zweiten Ausgang kennst du nicht.*",
+    "*Sie kommen mit Fackeln. Oke stellt sich ans Tor.*",
+    tor ? "*Das Tor, das Brannoc gerichtet hat, fällt in den Riegel. Sie brauchen lange, es einzutreten. Das Stroh fängt trotzdem.*" : "*Das Tor hängt schief. Zwei Tritte, und es ist offen. Oke schreit, dass keiner reingeht. Sie schlagen ihn nieder und lassen ihn liegen.*",
+    eier ? "*Durch das lose Brett kommt ihr aufs Feld, alle drei.*" : "*Du und Lene zieht Oke durch die Flammen hinaus. Es versengt dir die Arme.*",
+    "*Aus dem Haus hörst du deine Mutter. Du kannst nicht hin.*"), wahl: haWeiter("n_ende") }; };
+HA_DLG.n_flucht = () => { haS().n = { wie: "flucht" };
+  return { text: haT("*Du öffnest das Fenster. Unter dir das Vordach, darunter der Hof: drei Pferde am Gatter, ein Mann mit Fackel, der zur Haustür sieht. Hinter dir die Stiefel auf der Treppe. Du hast ein paar Atemzüge, nicht mehr.*"),
+    wahl: [["Die Tiere im Stall losmachen.", "n_abl_tiere"], ["Die Scheune anzünden.", "n_abl_feuer"], ["Laut rufen.", "n_abl_ruf"], ["Still hinunter und weg.", "n_abl_lautlos"]] }; };
+const haMitWahl = (abl) => [["Allein weiter.", "n_mit_niemand"], ["Oke und Lene aus der Scheune holen.", "n_mit_oke"], abl !== "lautlos" ? ["Deine Mutter aus der Kammer holen.", "n_mit_ailsa"] : null];
+HA_DLG.n_abl_tiere = () => { haS().n.abl = "tiere";
+  return { text: haT("*Du kletterst am Vordach hinunter und rennst im Schatten zum Stall. Der Riegel klemmt. Du reißt die Tür auf, schlägst der Kuh auf die Flanke, scheuchst die Ziegen hinaus. Die Pferde der Männer wiehern und reißen an den Stricken. Jemand brüllt. Sie rennen vom Haus zum Gatter.*", "*Du hast einen Moment.*"), wahl: haMitWahl("tiere") }; };
+HA_DLG.n_abl_feuer = () => { haS().n.abl = "feuer"; const holz = haGeholfen("hof_herdholz");
+  return { text: haT("*Du gleitest vom Vordach, reißt eine Fackel aus dem Gatterring.*",
+    holz ? "*Du weißt, wo der Holzstapel hinter der Werkstatt liegt, trocken, unter der Plane, weit weg von jeder Wand. Ein Scheit, und er brennt hell genug, dass alle herschauen.*" : "*Du hältst sie ans Heu der Scheune. Es fängt sofort.*",
+    "*Im Haus rufen sie. Die Männer rennen hinaus.*", "*Du hast einen Moment.*"), wahl: haMitWahl("feuer") }; };
+HA_DLG.n_abl_ruf = () => { haS().n.abl = "ruf";
+  return { text: haT("*Du lehnst dich aus dem Fenster und schreist: Feuer, Räuber, aufwachen. Du schreist, bis die Stimme bricht. Unten dreht sich der Mann mit der Fackel um. Aus der Scheune kommt Oke mit der Gabel. Im Haus werden die Stiefel schneller.*", "*Du springst aufs Vordach, ehe die Tür aufgeht.*"), wahl: haMitWahl("ruf") }; };
+HA_DLG.n_abl_lautlos = () => { haS().n.abl = "lautlos";
+  return { text: haT("*Du kletterst lautlos hinunter und drückst dich an die Wand. Der Mann mit der Fackel sieht nicht her. Im Haus fällt etwas Schweres um. Keiner weiß, dass du hier bist.*"), wahl: haMitWahl("lautlos") }; };
+const haZielWahl = () => ({ wahl: [["Ins Kornfeld.", "n_ziel_feld"], ["Zum Teich.", "n_ziel_teich"], ["Die Straße hinab zu Bruder Anselm.", "n_ziel_strasse"], ["Nach Unterorten.", "n_ziel_dorf"]] });
+HA_DLG.n_mit_niemand = () => { haS().n.mit = "niemand"; return Object.assign({ text: "*Du läufst allein los. Hinter dir wird nicht mehr gerufen, oder du hörst es nicht mehr.*" }, haZielWahl()); };
+HA_DLG.n_mit_oke = () => { haS().n.mit = "oke"; return Object.assign({ text: haT("*Du rennst in die Scheune. Oke sitzt aufrecht im Heu, die Gabel in der Faust. Neben ihm Lene, die Augen weit offen, sie schweigt. Du sagst nur: Mit mir. Oke flucht, aber er kommt.*") }, haZielWahl()); };
+HA_DLG.n_mit_ailsa = () => { haS().n.mit = "ailsa"; return Object.assign({ text: haT("*Du rennst zurück ins Haus, die Hintertreppe hoch. Deine Mutter steht im Flur, das Haar offen, eine Pfanne in der Hand. Sie sieht dich, nickt einmal und nimmt deine Hand. Hinter euch kommt jemand die Treppe herunter.*") }, haZielWahl()); };
+HA_DLG.n_ziel_feld = () => { haS().n.ziel = "feld"; return { text: haGeholfen("hof_steine") ? "*Du läufst ins Korn. Du kennst jede Furche und den Steinhaufen am Rand. Du stolperst nicht.*" : "*Du läufst ins Korn und fällst über einen Stein, den du nicht kennst. Das Knie schlägt auf. Du kriechst weiter.*", wahl: haWeiter("n_ende") }; };
+HA_DLG.n_ziel_teich = () => { haS().n.ziel = "teich"; return { text: "*Du läufst zum Teich und rutschst vom Steg ins Schilf. Das Wasser ist kalt bis zur Brust. Du hältst den Atem an und wartest.*", wahl: haWeiter("n_ende") }; };
+HA_DLG.n_ziel_strasse = () => { haS().n.ziel = "strasse"; return { text: "*Du läufst zum Gatter und die Straße hinab. Im Dunkeln steht eine graue Gestalt mit einer Laterne: Bruder Anselm. Er sagt kein Wort, zieht dich hinter den Wegstein und löscht das Licht.*", wahl: haWeiter("n_ende") }; };
+HA_DLG.n_ziel_dorf = () => { haS().n.ziel = "dorf"; return { text: "*Du läufst die Straße hinab, an der Kreuzung vorbei, den Nebelpfad entlang. Die Seite sticht, die Luft ist kalt. Als du die Dächer von Unterorten siehst, wird es hell.*", wahl: haWeiter("n_ende") }; };
+
+// ---- Ergebnis: ergibt sich aus den Wahlen der Nacht und dem, was man in der Hofwoche gelernt hat ----
+// oke/ailsa/brannoc: 0 tot, 1 verletzt, 2 heil. hof: 1 Haus aufgerissen, 2 + Scheune ab, 3 + Werkstatt ab, 4 + Haus brennt teils.
+function haErgebnis(n) {
+  const tor = haGeholfen("hof_tor"), eier = haGeholfen("hof_eier"), steine = haGeholfen("hof_steine"), holz = haGeholfen("hof_herdholz"), puppe = haGeholfen("hof_puppe");
+  const cl = (x) => Math.max(0, Math.min(2, x));
+  const r = { oke: 0, ailsa: 0, brannoc: 2, hof: 2, ort: "bauernhaus_meinzimmer", haft: false, lene: "allein", hp: 1, wie: n.wie, abl: n.abl || "", mit: n.mit || "", ziel: n.ziel || "" };
+  if (n.wie === "kampf") { r.haft = true; r.ort = "garnison_zelle"; r.ailsa = puppe ? 1 : 0; r.brannoc = 1; r.hof = 4; r.hp = 0.25; }
+  else if (n.wie === "haus") { r.hof = 3; r.ort = "bauernhaus_meinzimmer"; }
+  else if (n.wie === "scheune") { r.oke = tor ? 2 : 1; r.lene = "gerettet"; r.hof = 3; r.ort = "lotfild_feld"; r.hp = eier ? 1 : 0.5; }
+  else {
+    if (n.abl === "tiere") { r.ailsa += 1; r.hof = 1; }
+    if (n.abl === "feuer") { r.ailsa += 1; r.hof = holz ? 2 : 3; r.brannoc = 1; }
+    if (n.abl === "ruf") { r.oke += 1 + (tor ? 1 : 0); r.hof = 3; }
+    if (n.mit === "oke") { r.oke += 1; r.lene = "gerettet"; }
+    if (n.mit === "ailsa") { r.ailsa += 1; r.hp = 0.5; }
+    if (n.abl === "feuer" && r.hof === 3 && r.oke === 0) r.brannoc = 0;
+    r.oke = cl(r.oke); r.ailsa = cl(r.ailsa);
+    r.ort = { feld: "lotfild_feld", teich: "lotfild_teich", strasse: "lotfild_strasse", dorf: "dorfzentrum" }[n.ziel] || "lotfild_feld";
+    if (n.ziel === "feld" && !steine) r.hp = Math.min(r.hp, 0.75);
+  }
+  r.fern = r.ort === "garnison_zelle" || r.ort === "dorfzentrum";
+  r.leneGegen = r.lene === "allein" && (r.oke === 0 || r.ailsa === 0);
+  return r;
+}
+const HA_LAND = {
+  garnison_zelle: "Du wachst in einer Zelle auf. Faules Stroh, ein Eimer, ein Fensterschlitz. Das Handgelenk ist dick, die Lippe aufgeplatzt. Was auf dem Hof geschehen ist, weißt du nicht. Der Weg nach Lotfild: aus der Garnison, über den Nebelpfad zur Kreuzung, dann die Straße.",
+  bauernhaus_meinzimmer: "Es wird hell. Du kriechst unter dem Bett hervor. Im Haus ist es still.",
+  lotfild_feld: "Du liegst im nassen Korn und siehst zu, wie das Feuer in der Scheune nachlässt.",
+  lotfild_teich: "Im Morgengrauen kommst du aus dem Schilf. Die Finger sind blau.",
+  lotfild_strasse: "Du sitzt hinter dem Wegstein. Bruder Anselm hat dir seine Kutte um die Schultern gelegt und sagt nichts.",
+  dorfzentrum: "Du sitzt am Brunnen in Unterorten. Eine Frau reicht dir Wasser, ohne zu fragen. Nach Lotfild sind es Stunden zurück: Nebelpfad, Kreuzung, die Straße."
 };
-HA_DLG.n_wehren = () => {
-  const h = haS(); h.wahl = "wehren"; state.flags.narbe = true; state.flags.kerrick_kennt = true;
-  state.hero.hp = Math.max(1, Math.round(maxHp() * 0.25));
-  return { text: haT("*Du springst den Ersten an, der deinen Vater hält. Er fällt gegen die Kiste. Der Zweite schlägt dir den Schwertknauf ins Gesicht.*",
-    "*Du liegst auf den Dielen. Blut im Mund. Über dir das Gesicht mit der Narbe.*", "Mut. *Er wischt seinen Handschuh an deinem Hemd ab.* Den merk ich mir. Dich auch.",
-    "*Er tritt zu. Danach ist es dunkel.*"), wahl: [["Weiter", "n_ende"]] };
-};
-HA_DLG.n_ducken = () => {
-  const h = haS(); h.wahl = "ducken"; state.flags.hof_zeuge = true; state.flags.dorian_name = true; state.flags.zahlhaus_siegel = true;
-  return { text: haT("*Du drückst dich an die Wand und rührst dich nicht. Keiner schaut dich mehr an.*",
-    "*Die Kiste ist fast leer. Ein breiter alter Gürtel, ein zerlesenes Soldbuch. Der Mann mit der Narbe hebt den Gürtel hoch und dreht die Schnalle ins Licht. Eine Krone.*",
-    "Das ist alles? *Er steckt das Soldbuch ein und wirft den Gürtel in die Dielen zurück.* Dorian wird nicht froh sein.",
-    "*Du siehst das Siegel auf dem Brief jetzt genau: eine Waage über einem Turm. Das Zahlhaus.*", "*Sie ziehen deinen Vater hoch. Er sieht dich an. Er sagt nichts.*"),
-    wahl: [["Weiter", "n_scheune"]] };
-};
-HA_DLG.n_verhandeln = () => {
-  const h = haS(); h.wahl = "verhandeln"; h.schuld = 80; state.flags.schuld_eigen = true;
-  return { text: haT("Wie viel? *Deine Stimme zittert. Der Mann mit der Narbe hebt eine Braue.*",
-    "Achtzig Gold, Zins eingerechnet. Hast du achtzig Gold?", "*Du hast keine achtzig Gold. Er lacht nicht. Er nimmt eine Feder vom Gürtel und schreibt etwas unter das Siegel.*",
-    "Dann stehst du jetzt auch drin. Zweiter Schuldner. Wenn er stirbt, zahlst du. *Er bläst über die Tinte.* Kerrick Dahl, falls du fragst, wer dich eingetragen hat.",
-    "*Er steckt das Soldbuch aus der Kiste ein. Dein Vater wird trotzdem hochgezogen.* Verhandeln heißt nicht, dass du was kriegst."),
-    wahl: [["Weiter", "n_scheune"]] };
-};
-HA_DLG.n_scheune = () => {
-  const h = haS();
-  return { text: haT("*Draußen brennt die Scheune. Einer hat die Fackel ins Heu geworfen, einfach so.*",
-    "*Oke steht im Scheunentor, mit der Mistgabel, und schreit, dass keiner reingeht. Das Tor, das Brannoc gestern gerichtet hat.*",
-    h.okeTot ? "*Ein Söldner reitet ihn um. Oke steht nicht wieder auf. Das Tor brennt über ihm.*" : "*Ein Söldner schlägt ihn mit dem Schwert flach über den Kopf. Oke fällt. Brannoc zieht ihn aus dem Feuer, bevor das Tor einstürzt.*",
-    h.ailsaVerletzt ? "*Deine Mutter läuft hinter dem Pferd her, an das sie deinen Vater gebunden haben. Einer stößt sie weg. Sie fällt auf die Steine am Brunnen.*" : "*Deine Mutter kommt aus der Werkstatt gerannt, als die Pferde schon am Gatter sind. Brannoc hält sie fest.*",
-    "*Dann sind sie weg. Nur noch das Feuer und das Vieh, das schreit.*"),
-    wahl: [["Weiter", "n_ende"]] };
-};
+function haMorgenText(h) {
+  const r = h.res, hofT = ["", "Das Haus ist aufgerissen, die Scheune steht noch. Das Vieh läuft frei im Hof.", "Die Scheune ist abgebrannt. Das Haus ist aufgerissen, die Kammer ausgeräumt.",
+    "Scheune und Werkstatt sind abgebrannt. Das Haus ist aufgerissen.", "Scheune und Werkstatt sind abgebrannt, die Küche ist ausgebrannt. Das Haus ist aufgerissen."][r.hof];
+  const lene = r.lene === "gerettet" ? "Lene war bei dir. Sie hält sich an ihrem eigenen Ärmel fest." : (r.ort === "bauernhaus_meinzimmer" ? "Lene kommt mit Stroh im Haar aus den Trümmern. Sie hat alles gehört." : "Als du zum Hof zurückgehst, kommt Lene dir entgegen, Stroh im Haar. Sie hat alles gehört.");
+  const einzel = r.fern ? "Dein Vater ist fort. Was vom Hof übrig ist, siehst du erst, wenn du zurück bist." :
+    haT("Dein Vater ist fort.", hofT,
+      r.oke === 0 ? "Oke ist tot." : r.oke === 1 ? "Oke lebt, schwer verletzt." : "Oke lebt.",
+      r.ailsa === 0 ? "Deine Mutter ist tot." : r.ailsa === 1 ? "Deine Mutter lebt. Sie ist verletzt." : "Deine Mutter lebt.",
+      r.brannoc === 0 ? "Brannoc ist tot." : "", lene);
+  return haT(HA_LAND[r.ort], einzel, (r.fern || r.haft || (r.ort !== "bauernhaus_meinzimmer" && r.ort !== "lotfild_feld")) ? "" : "An der Haustür hängt ein Papier, mit einem Nagel festgeschlagen.");
+}
 HA_DLG.n_ende = () => {
-  const h = haS();
-  h.nachtFertig = true; h.nachtLaeuft = false; h.nachtTag = state.day;
+  const h = haS(), r = h.res = haErgebnis(h.n || {});
+  h.nachtFertig = true; h.nachtLaeuft = false; h.nachtTag = state.day; h.node = null;
   state.talkMin = 0; state.dialogue = null; lastTalk = null;
+  state.hero.hp = Math.max(1, Math.min(state.hero.hp, Math.round(maxHp() * r.hp)));
   advanceMin(bisMorgenMin());
-  state.location = h.wahl === "wehren" ? "lotfild_strasse" : "lotfild_bauernhaus";
-  if (h.wahl === "ducken") { bumpBond("ailsa", -3, { source: "nacht" }); bumpBond("lene", -3, { source: "nacht" }); }
-  if (h.wahl === "wehren") { bumpBond("ailsa", 2, { source: "quest_story" }); bumpBond("lene", 2, { source: "quest_story" }); }
-  // Abschlusskarte „Die Nacht“
+  state.location = r.ort;
+  // Flags: was die Spielfigur gehört oder gesehen hat
+  state.flags.hof_nacht = r.wie;
+  if (r.wie === "haus" || r.wie === "kampf") state.flags.dorian_name = true;
+  if (r.wie === "kampf") { state.flags.narbe = true; state.flags.kerrick_kennt = true; }
+  // Haken für Lenes späteren Kult-Pfad (nur Vorbereitung, Pfad ist nicht gebaut)
+  h.lenehaken = { nacht: r.lene, ailsaTot: r.ailsa === 0, okeTot: r.oke === 0, spielerGefangen: r.haft, spielerVersteckt: r.wie === "haus", gegenMoeglich: r.leneGegen };
+  state.flags.lene_haken = true; state.flags.lene_nacht = r.lene; state.flags.lene_gegen_moeglich = !!r.leneGegen;
+  // Beziehungen
+  if (r.lene === "gerettet") bumpBond("lene", 3, { source: "quest_story" }); else bumpBond("lene", r.leneGegen ? -3 : -1, { source: "quest_story" });
+  if (r.ailsa > 0) bumpBond("ailsa", r.mit === "ailsa" ? 4 : r.wie === "kampf" ? 2 : -2, { source: "quest_story" });
   giveBitte("hof_nacht"); haFertig("hof_nacht");
   haNachherAnwenden();
-  state.narrator = { id: "ha_morgen", title: "Der Morgen danach", text: haMorgenText() };
-  log("Die Söldner haben deinen Vater mitgenommen.");
+  state.narrator = { id: "ha_morgen", title: "Der Morgen danach", text: haMorgenText(h) };
+  log("Die Angreifer haben deinen Vater mitgenommen.");
   persist(); render();
   return "";
 };
-function haMorgenText() {
-  const h = haS();
-  return haT(h.wahl === "wehren" ? "Du wachst an der Straße auf, im nassen Gras. Bruder Anselm kniet neben dir und wischt dir das Blut aus dem Gesicht. Er sagt, er hat dich aus dem Haus getragen, als das Feuer übergriff." : "Der Morgen ist grau. Es riecht nach nassem Rauch.",
-    "Die Scheune ist eingestürzt. Das Elternzimmer ist aufgerissen, die Dielen liegen im Flur.",
-    h.okeTot ? "Oke ist tot. Er liegt unter einer Decke vor dem verbrannten Tor. Brannoc hebt am Feldrand ein Grab aus." : "Oke lebt. Er liegt in der Stube auf der Bank, den Kopf verbunden, und redet nicht.",
-    h.ailsaVerletzt ? "Deine Mutter hat sich den Arm aufgeschlagen. Sie räumt trotzdem." : "Deine Mutter ist unverletzt. Sie räumt und sagt kein Wort.",
-    "Dein Vater ist fort. An die Haustür haben sie ein Papier genagelt.",
-    h.wahl === "ducken" ? "Lene ist früh gekommen. Sie hat gehört, dass du nur dagestanden hast. Sie sagt es nicht. Sie sieht dich nur an." : "",
-    h.wahl === "verhandeln" ? "Auf dem Papier steht jetzt auch dein Name." : "");
-}
-// Erzählrolle schließen → nächster Schritt
+// Gefängnis: Zelle in der Garnison (Aschenstadt). Der Vater ist woanders (Haus ohne Banner, siehe Konzept Quest 5/6).
+HA_DLG.z_1 = () => ({ text: haT("*Morgenlicht im Fensterschlitz. Ein Schlüssel dreht sich. Ein Wärter, den Helm unterm Arm, sieht dich an wie ein Paket, das falsch geliefert wurde.*",
+  "Nachts eingeliefert, von Männern mit einem Siegel. Wegen Widerstand. Im Buch steht kein Name, nur Zelle drei. *Er zuckt mit den Schultern.* Der Hauptmann will keinen im Kerker, den keiner abholt. Du kannst gehen."),
+  wahl: [["Nach meinem Vater fragen.", "z_2"], ["Schweigend gehen.", "z_3"]] });
+HA_DLG.z_2 = () => { state.flags.hannes_nicht_im_turm = true; return { text: haT("Hannes von Lotfild? Hier nicht. Den Schuldturm hab ich im Kopf, da sitzt keiner dieses Namens. Wer ihn mitgebracht hat, hat ihn woanders abgeliefert.", "*Er sieht zur Tür.* Sag das nicht laut. Und frag nicht mich."), wahl: haWeiter("leave") }; };
+HA_DLG.z_3 = () => ({ text: "*Er wartet, bis du an ihm vorbei bist. Der Kerker riecht nach nassem Stein. Der Ausgang ist dort, wo die Wachen sitzen.*", wahl: haWeiter("leave") });
 (() => {
   const btn = document.getElementById("narr-close"); if (!btn) return;
   const basis = btn.onclick;
   btn.onclick = function () {
     const id = state && state.narrator && state.narrator.id;
     const r = basis && basis.apply(this, arguments);
-    if (id === "ha_nacht1" && state) { state.location = "bauernhaus_elternzimmer"; haOeffne(HA_KERRICK, "n_kerrick"); }
-    if (id === "ha_morgen" && state) setTimeout(() => { if (state && !bittenState().hof_guertel) { giveBitte("hof_guertel"); render(); } }, 400);
+    if (id === "ha_nacht1" && state) haSzene("Die Nacht", "n_start");
+    if (id === "ha_morgen" && state) {
+      setTimeout(() => {
+        if (!state) return;
+        if (!bittenState().hof_guertel) { giveBitte("hof_guertel"); render(); }
+        const h = haS();
+        if (h.res && h.res.haft && !h.zelleGesehen && !state.dialogue && !state.narrator) { h.zelleGesehen = true; haSzene("Die Zelle", "z_1"); }
+      }, 400);
+    }
     return r;
   };
 })();
 
 // =====================================================================
-// Nach der Nacht: zerstörter Hof (Daten-Tausch mit Originalen; Neues Spiel/Laden stellt zurück)
+// Nach der Nacht: Hofzustand (Stufen 1–4), Überlebende, Zeilen. Daten-Tausch mit Originalen; Neues Spiel und Laden stellen zurück.
 // =====================================================================
-const HA_ORIG = { npcs: {}, locs: {} };
+const HA_ORIG = { npcs: {}, locs: {}, guertel: { goal: D.BITTEN.hof_guertel.goal, where: D.BITTEN.hof_guertel.where } };
 ["hannes", "ailsa", "lene", "oke", "brannoc", "anselm"].forEach((id) => { const n = D.NPCs[id]; HA_ORIG.npcs[id] = JSON.parse(JSON.stringify({ schedule: n.schedule || null, slotTalk: n.slotTalk || null, ortTalk: n.ortTalk || null, talk: n.talk, text: n.text, lines: n.lines })); });
-["lotfild_scheune", "lotfild_scheune_innen", "bauernhaus_elternzimmer", "lotfild_bauernhaus", "lotfild_feld", "bauernhaus_wohnzimmer"].forEach((id) => { HA_ORIG.locs[id] = D.LOCATIONS[id].blurb; });
+["lotfild_scheune", "lotfild_scheune_innen", "lotfild_werkstatt", "lotfild_werkstatt_innen", "bauernhaus_kueche", "bauernhaus_elternzimmer", "lotfild_bauernhaus", "lotfild_feld", "bauernhaus_wohnzimmer"].forEach((id) => { HA_ORIG.locs[id] = D.LOCATIONS[id].blurb; });
 function haZurueck() {
   Object.entries(HA_ORIG.npcs).forEach(([id, o]) => { const n = D.NPCs[id], c = JSON.parse(JSON.stringify(o));
     ["schedule", "slotTalk", "ortTalk"].forEach((k) => { if (c[k]) n[k] = c[k]; else delete n[k]; }); n.talk = c.talk; n.text = c.text; n.lines = c.lines; });
   Object.entries(HA_ORIG.locs).forEach(([id, b]) => { D.LOCATIONS[id].blurb = b; });
+  D.BITTEN.hof_guertel.goal = HA_ORIG.guertel.goal; D.BITTEN.hof_guertel.where = HA_ORIG.guertel.where;
 }
 const HA_LEER = { morgen: null, vormittag: null, mittag: null, nachmittag: null, abend: null, nacht: null };
 function haNachherAnwenden() {
   if (!state) return;
   haZurueck();
-  const h = haS(); if (!h.nachtFertig) return;
-  const N = D.NPCs, L = D.LOCATIONS, alle = (o) => ({ default: Object.assign({}, HA_LEER, o) });
+  const h = haS(); if (!h.nachtFertig || !h.res) return;
+  const R = h.res, N = D.NPCs, L = D.LOCATIONS, alle = (o) => ({ default: Object.assign({}, HA_LEER, o) });
+  const wohn = R.hof >= 4 ? "lotfild_bauernhaus" : "bauernhaus_wohnzimmer", kueche = R.hof >= 4 ? "lotfild_bauernhaus" : "bauernhaus_kueche";
   N.hannes.schedule = alle({}); delete N.hannes.ortTalk; delete N.hannes.slotTalk;
-  if (h.okeTot) { N.oke.schedule = alle({}); delete N.oke.slotTalk; }
-  else { N.oke.schedule = alle({ morgen: "bauernhaus_wohnzimmer", vormittag: "bauernhaus_wohnzimmer", mittag: "bauernhaus_wohnzimmer", nachmittag: "bauernhaus_wohnzimmer", abend: "bauernhaus_wohnzimmer", nacht: "bauernhaus_wohnzimmer" });
-    N.oke.text = "Oke liegt auf der Bank in der Stube, den Kopf in Leinen gewickelt. Ein Auge ist zugeschwollen.";
-    N.oke.slotTalk = { morgen: "Das Tor hat gehalten. Bis es gebrannt hat. *Er dreht den Kopf weg.*", vormittag: "Ich hab sie gesehen. Einer hatte einen Riemen aus schwarzem Leder am Arm. Der war schon mal hier.",
+  // Oke
+  if (R.oke === 0) { N.oke.schedule = alle({}); delete N.oke.slotTalk; }
+  else if (R.oke === 1) { N.oke.schedule = alle({ morgen: wohn, vormittag: wohn, mittag: wohn, nachmittag: wohn, abend: wohn, nacht: wohn });
+    N.oke.text = "Oke liegt auf der Bank, den Kopf in Leinen gewickelt. Ein Auge ist zugeschwollen.";
+    N.oke.slotTalk = { morgen: R.hof >= 2 ? "Das Tor hat gehalten. Bis es gebrannt hat. *Er dreht den Kopf weg.*" : "Sie haben mich nicht mal fertig gemacht. Das ist das Schlimmste daran.", vormittag: "Ich hab sie gesehen. Fünf, sechs, gute Pferde, kein Wappen. Einer redete, die anderen taten.",
       mittag: "Deine Mutter füttert mich wie ein Kind. Sag ihr, ich kann das allein. Sag's ihr nicht.", nachmittag: "Dein Großvater hat gesagt, irgendwann kommt einer und holt es zurück. Ich hab gedacht, er meint den Tod.",
       abend: "Geh nach Aschenstadt. Ich hätte es an deiner Stelle auch getan. Vor vierzig Jahren.", nacht: "*Oke schläft. Er atmet schwer.*" }; }
-  N.ailsa.schedule = alle({ morgen: "bauernhaus_kueche", vormittag: "lotfild_scheune", mittag: "bauernhaus_kueche", nachmittag: "lotfild_bauernhaus", abend: "bauernhaus_wohnzimmer", nacht: "bauernhaus_elternzimmer" });
-  N.ailsa.text = h.ailsaVerletzt ? "Deine Mutter, den linken Arm in einer Schlinge. Sie arbeitet mit dem rechten, schneller als vorher." : "Deine Mutter. Sie hat seit der Nacht nicht geweint. Sie hat auch nicht geschlafen.";
-  N.ailsa.slotTalk = { morgen: "Iss. Du brauchst Kraft für den Weg. Ich weiß, dass du gehst. Ich seh's dir an.", vormittag: h.okeTot ? "Wir räumen. Oke hätte das nicht liegen lassen. *Sie wirft ein verkohltes Brett auf den Haufen.*" : "Wir räumen. Was noch brennt, kommt auf den Haufen. Was noch gut ist, auch.",
-    mittag: "Lene bleibt erst mal hier. Brannoc auch. Wir halten den Hof. Du holst deinen Vater.", nachmittag: h.wahl === "ducken" ? "Du hast nichts getan. Ich weiß. Dann wärst du jetzt tot. *Sie sieht dich nicht an.* Ich weiß das alles." : "Der Verwalter ist heute vorbeigeritten. Er ist nicht stehengeblieben.",
-    abend: "Das Pachtbuch. Dein Vater hat jede Münze eingetragen. Zeig es Rorik. Die Ratsleute glauben Papier mehr als uns.", nacht: "Ich schlaf nicht. Geh du schlafen." };
-  N.lene.schedule = alle({ morgen: "lotfild_brunnen", vormittag: "lotfild_scheune", mittag: "bauernhaus_kueche", nachmittag: "lotfild_apfelbaeume", abend: "lotfild_brunnen" });
-  N.lene.slotTalk = { morgen: "Ich bin gerannt, als ich den Rauch gesehen hab. Da war schon alles vorbei.", vormittag: "Die Graue lebt. Sie saß im Wagenrad, als alles brannte. Hennen sind schlauer als wir.",
-    mittag: h.wahl === "ducken" ? "Du hast nur dagestanden, sagt Brannoc. *Sie zuckt mit den Schultern.* Vielleicht war das das Klügste. Ich weiß es nicht." : "Deine Mutter sagt, du gehst nach Aschenstadt. Nimm Brot mit. Und frag in den Gassen, nicht auf dem Markt.",
-    nachmittag: "In der Stadt gibt's ein Haus, die Gütigen Hände. Die helfen Leuten, die alles verloren haben. Sagt man. Vielleicht geh ich da auch mal hin.",
-    abend: "Auf dem Heimweg komm ich an drei Höfen vorbei. Keiner redet mehr mit mir. Die haben Angst, dass es ansteckt." };
-  N.brannoc.schedule = { default: Object.assign({}, HA_LEER, { morgen: "lotfild_scheune", vormittag: "lotfild_scheune", mittag: "lotfild_werkstatt", nachmittag: "lotfild_scheune", abend: "lotfild_werkstatt" }), sonnrast: Object.assign({}, HA_LEER) };
-  N.brannoc.slotTalk = { morgen: "Die Balken sind hin. Die Angeln liegen noch in der Asche. Gutes Eisen brennt nicht.", vormittag: h.okeTot ? "Ich hab das Grab gemacht. Am Feldrand, beim Steinhaufen. Da stand er gern." : "Ich hab Oke aus dem Feuer gezogen. Er hat mich angebrüllt dafür.",
-    mittag: "Ich bleib. Deine Mutter kann die Scheune nicht allein wieder aufbauen. Ich auch nicht, aber zu zweit dauert's nur länger.", nachmittag: "Wenn du gehst, nimm den Knüppel mit. Ich hab ihn gemacht. Er hält mehr aus als du.",
-    abend: "Ich putz das Werkzeug. Was soll ich sonst tun." };
-  N.anselm.talk = { start: h.wahl === "wehren" ? "Du lebst. Gut. Ich hab dich aus dem Rauch gezogen, mehr konnte ich nicht. *Er sieht zum Hof.* Der Tempel hat mich hergeschickt, damit einer zuhört. Heute hör ich zu." : "Ich hab das Feuer von hier gesehen. Ich bin gerannt, aber barfuß ist man langsam. *Er senkt den Kopf.* Wenn du etwas lesen musst, ich kann lesen." };
-  L.lotfild_scheune.blurb = "Vom Tor stehen nur noch die Pfosten, schwarz und nass. Das Dach ist eingebrochen. Es riecht nach verbranntem Heu.";
-  L.lotfild_scheune_innen.blurb = "Asche bis zu den Knöcheln. Die Balken liegen kreuz und quer. Von der Holzpuppe ist nur der Pfahl übrig.";
+  else { N.oke.schedule = { default: Object.assign({}, HA_LEER, { morgen: "lotfild_bauernhaus", vormittag: "lotfild_feld", mittag: "lotfild_brunnen", nachmittag: "lotfild_feld", abend: wohn, nacht: wohn }) };
+    N.oke.slotTalk = { morgen: "Heu im Kragen, Ruß auf den Stiefeln. Der Tag fängt trotzdem an, ob wir wollen oder nicht.", vormittag: "Ich zieh die Steine allein. Du hast mir gezeigt, dass das geht. Ich hab's trotzdem nicht gern.", mittag: "Wasser ist umsonst. Alles andere nicht mehr.",
+      nachmittag: "Dein Großvater hat gesagt, irgendwann kommt einer und holt es zurück. Ich hab gedacht, er meint den Tod.", abend: "Geh nach Aschenstadt. Der Hof steht, solange wir drei hier sind.", nacht: "Hm? Ich schlaf. Was immer es ist, es war früher auch schon da." }; }
+  // Ailsa
+  if (R.ailsa === 0) { N.ailsa.schedule = alle({}); delete N.ailsa.slotTalk; }
+  else { N.ailsa.schedule = alle({ morgen: kueche, vormittag: R.hof >= 2 ? "lotfild_scheune" : "lotfild_apfelbaeume", mittag: kueche, nachmittag: "lotfild_bauernhaus", abend: wohn, nacht: "bauernhaus_elternzimmer" });
+    N.ailsa.text = R.ailsa === 1 ? "Deine Mutter, den linken Arm in einer Schlinge. Sie arbeitet mit dem rechten, schneller als vorher." : "Deine Mutter. Sie hat seit der Nacht nicht geweint. Sie hat auch nicht geschlafen.";
+    N.ailsa.slotTalk = { morgen: "Iss. Du brauchst Kraft für den Weg. Ich weiß, dass du gehst. Ich seh's dir an.", vormittag: R.oke === 0 ? "Wir räumen. Oke hätte das nicht liegen lassen. *Sie wirft ein verkohltes Brett auf den Haufen.*" : "Wir räumen. Was noch brennt, kommt auf den Haufen. Was noch gut ist, auch.",
+      mittag: "Lene bleibt erst mal hier." + (R.brannoc ? " Brannoc auch." : "") + " Wir halten den Hof. Du holst deinen Vater.", nachmittag: R.wie === "haus" ? "Du hast unterm Bett gelegen. Ich hab dich nicht gesucht. Ich war froh, dass keiner dich gefunden hat. Ich weiß nicht, ob ich dir das verzeihen kann." : "Der Verwalter ist heute vorbeigeritten. Er ist nicht stehengeblieben.",
+      abend: "Das Pachtbuch. Dein Vater hat jede Münze eingetragen. Zeig es Rorik. Die Ratsleute glauben Papier mehr als uns.", nacht: "Ich schlaf nicht. Geh du schlafen." }; }
+  // Lene (lebt immer)
+  const lg = R.lene === "gerettet";
+  N.lene.schedule = alle({ morgen: "lotfild_brunnen", vormittag: R.hof >= 2 ? "lotfild_scheune" : "lotfild_scheune_innen", mittag: kueche, nachmittag: "lotfild_apfelbaeume", abend: "lotfild_brunnen" });
+  N.lene.slotTalk = { morgen: lg ? "Ich bin gerannt, solange du gerannt bist. Ich hab nicht mehr gedacht." : "Ich hab im Heu gelegen und alles gehört. Du warst nicht da. Ich weiß nicht, wo du warst.",
+    vormittag: R.ailsa === 0 ? "Deine Mutter ist tot, und ich hab nichts gemacht. Du auch nicht. Das ist jetzt das, was wir teilen." : "Deine Mutter hat mir einen Becher gegeben, ohne was zu sagen. Das war genug.",
+    mittag: R.leneGegen ? "Ich helf hier, bis ich weiß, wohin. Frag nicht, wohin." : "Deine Mutter sagt, du gehst nach Aschenstadt. Nimm Brot mit. Und frag in den Gassen, nicht auf dem Markt.",
+    nachmittag: "In der Stadt gibt's ein Haus, die Gütigen Hände. Die helfen Leuten, die alles verloren haben. Sagt man. Vielleicht geh ich da auch mal hin.", abend: "Auf dem Heimweg komm ich an drei Höfen vorbei. Keiner redet mehr mit mir. Die haben Angst, dass es ansteckt." };
+  // Brannoc
+  const bo = R.hof >= 3 ? "lotfild_brunnen" : R.hof === 2 ? "lotfild_scheune" : "lotfild_werkstatt";
+  if (R.brannoc === 0) { N.brannoc.schedule = alle({}); delete N.brannoc.slotTalk; }
+  else { N.brannoc.schedule = { default: Object.assign({}, HA_LEER, { morgen: bo, vormittag: bo, mittag: "lotfild_werkstatt", nachmittag: bo, abend: "lotfild_werkstatt" }), sonnrast: Object.assign({}, HA_LEER) };
+    if (R.hof >= 3) N.brannoc.schedule.default.mittag = N.brannoc.schedule.default.abend = "lotfild_brunnen";
+    N.brannoc.text = R.brannoc === 1 ? "Brannoc, die Hände verbunden, ein Verband am Hals. Er arbeitet trotzdem." : N.brannoc.text;
+    N.brannoc.slotTalk = { morgen: R.hof >= 2 ? "Die Balken sind hin. Die Angeln liegen noch in der Asche. Gutes Eisen brennt nicht." : "Das Tor hängt wieder schief. Sie haben es aufgetreten und stehen lassen.", vormittag: R.oke === 0 ? "Ich hab das Grab gemacht. Am Feldrand, beim Steinhaufen. Da stand er gern." : "Ich hab sie nicht gesehen. Ich kam, als alles vorbei war. Ich hör das nicht auf zu denken.",
+      mittag: "Ich bleib. Deine Mutter kann den Hof nicht allein wieder aufbauen. Ich auch nicht, aber zu zweit dauert's nur länger.", nachmittag: "Wenn du gehst, nimm den Knüppel mit. Ich hab ihn gemacht. Er hält mehr aus als du.", abend: "Ich putz das Werkzeug. Was soll ich sonst tun." };
+    if (R.ailsa === 0) N.brannoc.slotTalk.mittag = "Ich bleib. Wer sonst. Lene und ich können den Hof halten, nicht das Haus."; }
+  N.anselm.talk = { start: R.ort === "lotfild_strasse" ? "Du lebst. Gut. Ich hab das Feuer gesehen und den Reitern nicht in den Weg treten können. *Er hebt die Glocke ohne Klöppel.* Damit kann ich nicht mal warnen." : "Ich hab das Feuer von hier gesehen. Ich bin gerannt, aber barfuß ist man langsam. *Er senkt den Kopf.* Wenn du etwas lesen musst, ich kann lesen." };
+  // Orte
+  if (R.hof === 1) L.lotfild_scheune.blurb = "Das Tor steht offen. Im Hof liegen Hufspuren, das Vieh steht verstreut. Die Scheune steht noch.";
+  if (R.hof >= 2) {
+    L.lotfild_scheune.blurb = "Vom Tor stehen nur noch die Pfosten, schwarz und nass. Das Dach ist eingebrochen. Es riecht nach verbranntem Heu.";
+    L.lotfild_scheune_innen.blurb = "Asche bis zu den Knöcheln. Die Balken liegen kreuz und quer. Von der Holzpuppe ist nur der Pfahl übrig.";
+  }
+  if (R.hof >= 3) {
+    L.lotfild_werkstatt.blurb = "Das Dach der Werkstatt ist halb eingestürzt, nur der Schornstein steht. Auf der Werkbank liegt Asche statt Späne.";
+    L.lotfild_werkstatt_innen.blurb = "Das Werkzeug liegt verbogen in der Asche. Die Kiste unter der Werkbank steht noch, schwarz und leer.";
+  }
+  if (R.hof >= 4) {
+    L.bauernhaus_kueche.blurb = "Die Wände sind schwarz bis zur Decke, der Herd steht allein. Es riecht nach nassem Ruß. Das Brot ist weg.";
+  }
   L.bauernhaus_elternzimmer.blurb = "Die Dielen sind aufgerissen, die Kiste liegt aufgebrochen daneben. Das Bett ist umgeworfen. Keiner hat es wieder hingestellt.";
-  L.lotfild_bauernhaus.blurb = "Die Haustür hängt schief in den Angeln. Daneben ist ein Papier mit einem Nagel ins Holz geschlagen. Über dem Hof liegt Rauch.";
-  L.bauernhaus_wohnzimmer.blurb = (h.okeTot ? "" : "Auf der Bank liegt Oke, den Kopf verbunden. ") + (hatItem("quest_pachtbuch") || (bittenState().hof_guertel || {}).status === "abgeschlossen" ? "Der Nagel am Kamin ist leer." : "Am Kamin hängt das Pachtbuch am Nagel, Ruß auf dem Einband.");
-  L.lotfild_feld.blurb = h.okeTot ? "Das Korn steht, als wäre nichts gewesen. Am Feldrand, beim Steinhaufen, ist frische Erde aufgeworfen. Ein Brett steckt darin, mit einem O." : HA_ORIG.locs.lotfild_feld;
+  L.lotfild_bauernhaus.blurb = "Die Haustür hängt schief in den Angeln. Daneben ist ein Papier mit einem Nagel ins Holz geschlagen. " + (R.hof >= 4 ? "Aus den Küchenfenstern ist Ruß geschlagen. " : "") + "Über dem Hof liegt Rauch." + (R.ailsa === 0 ? " Hinter dem Haus ist frische Erde." : "");
+  const pacht = hatItem("quest_pachtbuch") || (bittenState().hof_guertel || {}).status === "abgeschlossen";
+  L.bauernhaus_wohnzimmer.blurb = (R.hof >= 4 ? "Die Bank ist halb verkohlt, die Decke hängt durch. " : "") + (R.oke === 1 ? "Auf einer Decke am Boden liegt Oke, den Kopf verbunden. " : "") +
+    (pacht ? "Der Nagel am Kamin ist leer." : "Am Kamin hängt das Pachtbuch am Nagel, Ruß auf dem Einband" + (R.hof >= 4 ? ", an den Ecken angekohlt." : "."));
+  L.lotfild_feld.blurb = R.oke === 0 ? "Das Korn steht, als wäre nichts gewesen. Am Feldrand, beim Steinhaufen, ist frische Erde aufgeworfen. Ein Brett steckt darin, mit einem O." : HA_ORIG.locs.lotfild_feld;
+  if (R.fern) { D.BITTEN.hof_guertel.goal = "Du bist weit vom Hof. Geh zurück nach Lotfild: Nebelpfad, Die Kreuzung, Die Straße. " + HA_ORIG.guertel.goal; D.BITTEN.hof_guertel.where = "Weg nach Lotfild; " + HA_ORIG.guertel.where; }
 }
-// Laden / Neues Spiel: Zustand normalisieren, Hof-Zustand anwenden
 const _loadHA = load;
 load = function () {
   const r = _loadHA.apply(this, arguments);
   if (r !== false && state) {
     haS();
     if ((bittenState().hof_aepfel || {}).status === "abgeschlossen" && !bittenState().hof_hilfe) { bittenState().hof_hilfe = { status: "aktiv", schritt: 0, tag: state.day }; }
+    haAltstand();
     haNachherAnwenden();
   }
   return r;
 };
+// Altstand aus Version 1 der Nacht (hof.js 5f7d733): okeTot/ailsaVerletzt/wahl → res; Warnzeichen entfallen
+function haAltstand() {
+  const h = state.hofab; if (!h) return;
+  delete h.hinweise; delete h.gewarnt; delete h.stufe; delete h.schuld; if (h.eier) { delete h.eier.henne; delete h.eier.schlafplatz; } delete h.henneGefunden;
+  if (h.nachtFertig && !h.res) {
+    h.res = { wie: h.wahl === "wehren" ? "kampf" : "haus", oke: h.okeTot ? 0 : 1, ailsa: h.ailsaVerletzt ? 1 : 2, brannoc: 2, hof: 2, ort: state.location, haft: false, lene: "allein", hp: 1, abl: "", mit: "", ziel: "", fern: false, leneGegen: false };
+    state.flags.lene_haken = true; state.flags.lene_nacht = "allein";
+  }
+  if (h.nachtLaeuft && !h.node) h.node = "n_start";
+  delete state.flags.schuld_eigen; delete state.flags.hof_zeuge;
+}
 const _newGameHA = newGame;
 newGame = function () { haZurueck(); const r = _newGameHA.apply(this, arguments); if (state) { haS(); persist(); } return r; };
 
@@ -624,17 +689,19 @@ function haSpurKlick(i) {
 HA_SPUREN.forEach((s, i) => { HA_DLG["g_spur:" + i] = () => ({ text: s.text }); });
 haOpt("anselm", "Könnt Ihr das lesen?", () => bitteAktiv("hof_guertel") && bitteSchritt("hof_guertel") === 1, "g_anselm");
 HA_DLG.g_anselm = () => {
-  const h = haS(); bitteSchrittSetzen("hof_guertel", 2);
+  bitteSchrittSetzen("hof_guertel", 2);
+  const f = state.flags;
   return { text: haT("*Bruder Anselm nimmt den Brief und hält ihn schräg ins Licht.*", "Ein Schuldbrief vom Zahlhaus. Das Siegel ist echt, Waage über Turm. Hundertvierzig Gold auf Hannes von Lotfild, fällig seit einem Jahr.",
-    h.wahl === "verhandeln" ? "*Er tippt auf die frische Tinte.* Und hier steht dein Name. Zweiter Schuldner, achtzig Gold. Das ist keine Kleinigkeit." : "",
     "*Dann sieht er den Gürtel. Er wird still.*", "Das ist eine Schnalle der Leibgarde. Die Krone mit drei Zacken. Die tragen nur die, die den Fürsten selbst bewachen. Oder bewacht haben.",
     "Schuldner vom Zahlhaus bringen sie in den Schuldturm. Der steht in der Garnison in Aschenstadt.",
-    h.wahl === "ducken" ? "Du sagst, er hat Dorian gesagt? *Er schweigt.* Den Namen sag in der Stadt nicht laut." : "",
+    f.dorian_name ? "Du sagst, sie haben Dorian genannt? *Er schweigt.* Den Namen sag in der Stadt nicht laut." : "", f.kerrick_kennt ? "Ein Mann mit einer Narbe über dem Mund kennt jetzt dein Gesicht? Dann bleib dem Tor der Garnison fern, solange du kannst." : "",
     "*Er gibt dir den Brief zurück.* Aber ob die Schuld echt ist, weiß nur einer, der das Pachtbuch lesen kann und es auch darf. Geh zu Rorik in den Dorfrat."),
     wahl: [["Warum sollte der Brief falsch sein?", "g_anselm_a"], ["Ich gehe zu Rorik.", "g_anselm_b"]] };
 };
 HA_DLG.g_anselm_a = () => ({ text: "Weil dein Vater keine Schulden hatte. Ich hab ihn jede Woche gesehen. Ein Mann mit Schulden schaut auf die Straße. Dein Vater hat aufs Feld geschaut." });
 HA_DLG.g_anselm_b = () => ({ text: "Die Ratshalle ist in Unterorten. Rorik redet langsam. Lass ihn. Was er langsam sagt, gilt." });
+haOpt("oke", "Der Gürtel gehörte meinem Großvater.", () => haS().nachtFertig && hatItem("quest_gardeguertel") && D.NPCs.oke.slotTalk && !haS().okeGuertel, "g_oke");
+HA_DLG.g_oke = () => { haS().okeGuertel = true; return { text: haT("*Oke sieht lange auf die Schnalle.*", "Er kam zurück und fasste den Pflug an, als hätte er Schuld daran. Er hat nie gesagt, woran.", "Jeden Herbst ging er allein zum Knochenfeld. Mähen, hat er gesagt. Da wächst nichts, was man mähen kann.") }; };
 haOpt("rorik", "Das Pachtbuch von Lotfild.", () => bitteAktiv("hof_guertel") && bitteSchritt("hof_guertel") === 2 && hatItem("quest_pachtbuch"), "g_rorik");
 HA_DLG.g_rorik = () => ({ text: haT("*Rorik nimmt das Pachtbuch, schlägt die letzte Seite auf und legt den Schuldbrief daneben. Er liest beides zweimal. Selene sieht ihm über die Schulter.*",
   "Lotfild hat bezahlt. Jedes Jahr, bis zur letzten Ernte. Der Verwalter hat es gegengezeichnet, hier.",
@@ -644,10 +711,15 @@ HA_DLG.g_rorik = () => ({ text: haT("*Rorik nimmt das Pachtbuch, schlägt die le
 HA_DLG.g_rorik_a = () => { haGuertelFertig(); return { text: "Dann geh über die Kreuzung und den Nebelpfad. Und zeig das Buch dort keinem, der ein Siegel trägt." }; };
 HA_DLG.g_rorik_b = () => { haGuertelFertig(); bumpBond("rorik", 2, { source: "bitte" }); return { text: "*Rorik nickt langsam.* Gut. Ich schreib es auf. Was aufgeschrieben ist, kann man später nicht mehr wegreden." }; };
 function haGuertelFertig() { const h = haS(); h.spurStadt = true; state.flags.spur_aschenstadt = true; haFertig("hof_guertel"); log("Neue Spur: Maeras Schenke in Unterorten, dann der Schuldturm in der Garnison von Aschenstadt."); }
-haOpt("ailsa", "Ich gehe nach Aschenstadt.", () => haS().nachtFertig && haS().spurStadt && !haS().abschied && !haNacht(), "g_abschied");
+// Abschied: bei Ailsa, wenn sie lebt, sonst bei Lene (lebt immer)
+haOpt("ailsa", "Ich gehe nach Aschenstadt.", () => haS().nachtFertig && haS().res && haS().res.ailsa > 0 && haS().spurStadt && !haS().abschied && !haNacht(), "g_abschied");
 HA_DLG.g_abschied = () => { haS().abschied = true; state.inventory.push("glutphiole");
   return { text: haT("*Deine Mutter wickelt Brot in ein Tuch und legt eine Phiole dazu.*", "Ich weiß. *Sie hält dir das Bündel hin.* Komm nicht ohne ihn zurück. Und komm nicht tot zurück. Beides, hörst du?",
     "*Sie dreht sich weg, bevor du antworten kannst.*") }; };
+haOpt("lene", "Ich gehe nach Aschenstadt.", () => haS().nachtFertig && haS().res && haS().res.ailsa === 0 && haS().spurStadt && !haS().abschied && !haNacht(), "g_abschied_lene");
+HA_DLG.g_abschied_lene = () => { haS().abschied = true; state.inventory.push("glutphiole"); const g = haS().res.lene === "gerettet";
+  return { text: haT("*Lene packt Brot in ein Tuch und legt eine Phiole dazu.*", g ? "Deine Mutter hätte dir das mitgegeben. Nimm's. Komm zurück, ich halte hier die Stellung." : "Deine Mutter hätte dir das mitgegeben. Nimm's. Ich will dir nichts schuldig bleiben.",
+    "*Sie sieht an dir vorbei zum Gatter.*") }; };
 
 // =====================================================================
 // Orts-Knöpfe (Runden im Ortsbild)
@@ -686,9 +758,11 @@ SCENE_ROUND_HOOKS.push((scene) => {
   // Nach der Nacht: Spuren, Grab
   if (h.nachtFertig) {
     HA_SPUREN.forEach((s, i) => { if (s.ort === loc && bitteAktiv("hof_guertel") && !(h.spuren || {})[s.key]) haRunde(scene, { x: s.x, y: s.y, label: s.label, bild: s.bild, klick: () => haSpurKlick(i), cls: "ha-spur" }); });
-    if (loc === "lotfild_feld" && h.okeTot) haRunde(scene, { x: 86, y: 78, label: "Okes Grab", klick: () => haSzene("Okes Grab", "grab"), cls: "ha-grab" });
+    if (loc === "lotfild_feld" && h.res && h.res.oke === 0) haRunde(scene, { x: 86, y: 78, label: "Okes Grab", klick: () => haSzene("Okes Grab", "grab"), cls: "ha-grab" });
+    if (loc === "lotfild_bauernhaus" && h.res && h.res.ailsa === 0) haRunde(scene, { x: 84, y: 76, label: "Ailsas Grab", klick: () => haSzene("Ailsas Grab", "grab_ailsa"), cls: "ha-grab" });
   }
 });
+HA_DLG.grab_ailsa = () => ({ text: "*Hinter dem Haus, unter dem Fenster der Küche, ist frische Erde. Ein Brett steckt darin, mit einem A. Brannoc oder Lene hat es gemacht. Daneben liegt ein Büschel Kräuter, die sie nie weggeworfen hätte.*" });
 HA_DLG.grab = () => ({ text: haT("*Frische Erde, ein Brett mit einem eingeritzten O. Brannoc hat es gemacht. Daneben liegt der Steinhaufen, den Oke vierzig Jahre lang aufgeschichtet hat.*",
   haS().steine && haS().steine.gross ? "*Der Schafstein liegt am Kopfende. Jemand hat ihn dorthin gerollt.*" : "") });
 
@@ -715,13 +789,14 @@ questMarker = function (npcId) {
   ".act-round.ha-klein .ring{width:30px;height:30px;border:2px solid rgba(255,214,120,.95);outline:1px solid rgba(58,38,20,.8);outline-offset:1px;background:radial-gradient(circle,rgba(255,220,140,.35),rgba(255,200,90,.08) 70%);box-shadow:0 0 10px rgba(255,200,90,.85);animation:apfelGlimmen 1.8s ease-in-out infinite}" +
   ".act-round.ha-runde:not(.ha-klein) .ring:empty{background:radial-gradient(circle,rgba(255,220,140,.25),rgba(26,16,16,.9) 70%)}";
   document.head.appendChild(s); })();
-const HA_VERBRANNT = ["lotfild_scheune", "lotfild_scheune_innen"];
+function haVerbrannt(loc) { const R = state.hofab && state.hofab.nachtFertig && state.hofab.res; if (!R) return false;
+  return (R.hof >= 2 && ["lotfild_scheune", "lotfild_scheune_innen"].includes(loc)) || (R.hof >= 3 && ["lotfild_werkstatt", "lotfild_werkstatt_innen"].includes(loc)) || (R.hof >= 4 && ["bauernhaus_kueche", "bauernhaus_wohnzimmer"].includes(loc)); }
 let haFleeText = null;
 const _renderHA = render;
 render = function () {
   const r = _renderHA.apply(this, arguments);
   if (!state) return r;
-  const sc = document.getElementById("scene"); if (sc) sc.classList.toggle("ha-verbrannt", !!(state.hofab && state.hofab.nachtFertig && HA_VERBRANNT.includes(state.location)));
+  const sc = document.getElementById("scene"); if (sc) sc.classList.toggle("ha-verbrannt", haVerbrannt(state.location));
   const fb = document.getElementById("btn-flee");
   if (fb) { if (haFleeText === null) haFleeText = fb.textContent; fb.textContent = state.inCombat && state.combat && state.combat.id === "holzpuppe" ? "Aufhören" : haFleeText; }
   if (state.hofab) {
