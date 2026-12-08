@@ -1,8 +1,8 @@
 // =====================================================================
 // hof.js · Abschluss des Hof-Abschnitts (08.12.2026, Freigabe Nico zu Akt-1-Konzept v3.1)
 // Wächst auf den Bestand auf (wachsen statt neu): eigene Datei nach debug.js, keine Änderung an app.js/systeme.js/delta.js.
-// Inhalt: Sammelbitte „Hilfe auf dem Hof“ + fünf Hof-Bitten (Puppe, Steine, Herdholz, Eier, Tor), Warnzeichen der Hofwoche,
-// Hannes' Satz „Morgen früh …“, die Nacht auf dem Hof (Wehren/Ducken/Verhandeln, Schuldstufen A/B/C), der zerstörte Hof
+// Inhalt: Sammelbitte „Hilfe auf dem Hof“ + fünf Hof-Bitten (Puppe, Steine, Herdholz, Eier, Tor),
+// Hannes' Satz „Morgen früh …“, die Nacht auf dem Hof (Kämpfen→Gefangennahme, Verstecken, Fliehen mit Entscheidungen; Hofstufen 1–4, sechs Landeorte, Lene lebt immer), der zerstörte Hof
 // und die Folgebitte „Der Gürtel“ (Spur nach Aschenstadt). Spielstand: state.hofab (lazy, keine neue Migration).
 // =====================================================================
 const HA_FUENF = ["hof_puppe", "hof_steine", "hof_herdholz", "hof_eier", "hof_tor"];
@@ -654,7 +654,7 @@ load = function () {
   }
   return r;
 };
-// Altstand aus Version 1 der Nacht (hof.js 5f7d733): okeTot/ailsaVerletzt/wahl → res; Warnzeichen entfallen
+// Altstand aus Version 1 der Nacht (hof.js 5f7d733): okeTot/ailsaVerletzt/wahl → res; die früheren Vorzeichen und Stufen sind entfallen
 function haAltstand() {
   const h = state.hofab; if (!h) return;
   delete h.hinweise; delete h.gewarnt; delete h.stufe; delete h.schuld; if (h.eier) { delete h.eier.henne; delete h.eier.schlafplatz; } delete h.henneGefunden;
